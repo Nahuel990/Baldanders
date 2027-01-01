@@ -118,7 +118,7 @@ class ClaudeCodeProvider(BaseProvider):
         return {"provider": self.name, "session_id": self._session_id, "profile": "baldanders"}
 
     def set_state(self, state: dict[str, Any]) -> None:
-        # Sessions from before 0.1.7 live in the user's normal profile, out of
+        # Sessions from before 0.2.0 live in the user's normal profile, out of
         # reach here; stream() sends their scrubbed history again instead.
         if state.get("provider") == self.name and state.get("profile") == "baldanders":
             self._session_id = state.get("session_id")
