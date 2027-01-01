@@ -43,7 +43,8 @@ def test_session_file_contains_no_plaintext(tmp_path):
     """An AI agent reading the file must not find the real values."""
     save_session("s1", sample_map(), [{"role": "user", "content": "hola [PERSON_1]"}], history_dir=tmp_path)
     raw = (tmp_path / f"s1{SUFFIX}").read_bytes()
-    for secret in (b"Ana", "García".encode(), b"AAB123456", b"PERSON_1", b"mapping"):
+    # Secrets must be long: short ones ("Ana") turn up by chance in the encrypted text.
+    for secret in ("Ana García".encode(), b"AAB123456", b"PERSON_1", b"mapping"):
         assert secret not in raw
 
 

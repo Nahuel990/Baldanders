@@ -7,7 +7,9 @@ import json
 import shutil
 from typing import Any
 
-from baldanders.providers.base import BaseProvider, LoginStatus, TOKEN_INSTRUCTIONS, run_cli
+from baldanders.providers.base import (
+    BaseProvider, LoginStatus, TOKEN_INSTRUCTIONS, run_cli, transcript as _transcript,
+)
 
 
 class GrokCLIProvider(BaseProvider):
@@ -71,17 +73,6 @@ class GrokCLIProvider(BaseProvider):
             message = error.get("message") if isinstance(error, dict) else str(error)
             raise RuntimeError(f"Grok error: {message or err.strip()}")
         return _extract_text(envelope.get("data"))
-
-
-def _transcript(messages: list[dict[str, str]]) -> str:
-    if len(messages) == 1:
-        return messages[0]["content"]
-    lines = ["Conversation so far:"]
-    for m in messages[:-1]:
-        speaker = "User" if m["role"] == "user" else "Assistant"
-        lines.append(f"\n{speaker}: {m['content']}")
-    lines.append(f"\n\nReply to the user's latest message:\n{messages[-1]['content']}")
-    return "\n".join(lines)
 
 
 def _extract_text(data: Any) -> str:

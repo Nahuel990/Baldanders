@@ -241,9 +241,9 @@ class NERDetector:
                 with warnings.catch_warnings():
                     warnings.simplefilter("ignore")
                     entities = self._model.predict_entities(chunk, PERSONAL_DATA_LABELS, threshold=floor)
-            except Exception:
-                log.warning("NER inference failed", exc_info=True)
-                continue
+            except Exception as e:
+                # Never carry on with text that was only partly checked.
+                raise RuntimeError(f"the names model failed on this text ({type(e).__name__})") from e
 
             for ent in entities:
                 entity_type = _LABEL_MAP.get(ent.get("label", ""))

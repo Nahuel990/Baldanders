@@ -19,7 +19,7 @@ class OpenAIProvider(BaseProvider):
         self,
         api_key: str | None = None,
         base_url: str = "https://api.openai.com/v1",
-        default_model: str = "gpt-4o",
+        default_model: str = "gpt-6.2-sol",
         key_env: str = "OPENAI_API_KEY",
     ) -> None:
         self._api_key = api_key or os.environ.get(key_env, "")

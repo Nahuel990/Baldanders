@@ -13,7 +13,7 @@ from rich.progress import BarColumn, DownloadColumn, Progress, TextColumn, Trans
 from rich.text import Text
 
 from baldanders import __version__
-from baldanders.config import Config, create_default_config, load_config
+from baldanders.config import Config, ConfigError, create_default_config, load_config
 from baldanders import vault
 from baldanders.history import (
     delete_session, list_sessions, load_session, migrate_plaintext, new_session_id, save_session,
@@ -21,7 +21,7 @@ from baldanders.history import (
 from baldanders.mapping import SessionMap, StreamRehydrator
 from baldanders.model_manager import download_model, is_downloaded, model_dir
 from baldanders.providers.base import BaseProvider, is_auth_error
-from baldanders.scrubber.engine import ScrubEngine
+from baldanders.scrubber.engine import NotProtected, ScrubEngine
 from baldanders.ui import ORANGE, TerminalUI
 
 console = Console(highlight=False)
@@ -38,9 +38,9 @@ class _ProviderChoice(click.Choice):
 
 _OPENAI_COMPATIBLE = {
     # name: (base url, default model, api key env var)
-    "openai-api": ("https://api.openai.com/v1", "gpt-4o", "OPENAI_API_KEY"),
-    "deepseek": ("https://api.deepseek.com/v1", "deepseek-chat", "DEEPSEEK_API_KEY"),
-    "groq": ("https://api.groq.com/openai/v1", "llama-3.3-70b-versatile", "GROQ_API_KEY"),
+    "openai-api": ("https://api.openai.com/v1", "gpt-6.2-sol", "OPENAI_API_KEY"),
+    "deepseek": ("https://api.deepseek.com/v1", "deepseek-flash", "DEEPSEEK_API_KEY"),
+    "groq": ("https://api.groq.com/openai/v1", "openai/gpt-oss-120b", "GROQ_API_KEY"),
 }
 
 def _build_provider(name: str, api_key: str | None, base_url: str | None) -> BaseProvider:
@@ -69,11 +69,21 @@ def _build_provider(name: str, api_key: str | None, base_url: str | None) -> Bas
     raise click.BadParameter(f"Unknown provider: {name}")
 
 
+def _load_config() -> Config:
+    try:
+        return load_config()
+    except ConfigError as e:
+        console.print(Text(str(e), style="red"))
+        sys.exit(1)
+
+
 def _build_engine(session_map: SessionMap, config: Config) -> ScrubEngine:
     md = model_dir() if is_downloaded() else None
     engine = ScrubEngine(session_map, model_dir=md, config=config)
     for problem in engine.config_errors:
-        console.print(f"[yellow]Config:[/yellow] {problem}")
+        console.print(Text(f"Config: {problem}", style="red"))
+    if engine.config_errors:
+        sys.exit(1)  # a rule the user relies on isn't working
     return engine
 
 
@@ -92,13 +102,14 @@ async def _sign_in(ui: TerminalUI, provider: BaseProvider) -> bool:
     """Run the tool's own sign-in in this terminal, then check it worked."""
     command = " ".join(provider.login_command)
     if not ui.interactive:
-        ui.note(f"Run `{command}`, then start Baldanders again.")
+        ui.note("Start Baldanders in a terminal to sign in." if provider.env() else
+                f"Run `{command}`, then start Baldanders again.")
         return False
     if not await ui.confirm(f"Sign in to {provider.tool} now? This runs `{command}`."):
-        ui.note(f"Run `{command}` when you're ready, then type /login or start Baldanders again.")
+        ui.note("Type /login or start Baldanders again when you're ready.")
         return False
     try:
-        proc = await asyncio.create_subprocess_exec(*provider.login_command)
+        proc = await asyncio.create_subprocess_exec(*provider.login_command, env=provider.env())
         await proc.wait()
     except OSError as e:
         ui.error(f"Couldn't start `{command}`: {e}")
@@ -142,6 +153,8 @@ async def _repl(
     status = await provider.check_login()
     if status.ok is False:
         ui.note(f"You're not signed in to {provider.tool}.", style=ORANGE)
+        if provider.env():
+            ui.note(f"Baldanders keeps its own {provider.tool} sign-in, so your email isn't added to messages.")
         if not await _sign_in(ui, provider):
             return False
 
@@ -178,11 +191,7 @@ async def _repl(
                 ui.token_map(session_map.get_map())
                 continue
             if command == "/raw":
-                ui.raw_mode = not ui.raw_mode
-                if ui.raw_mode:
-                    ui.note("Raw mode ON: messages are sent exactly as typed, with no scrubbing.", style=f"bold {ORANGE}")
-                else:
-                    ui.note("Raw mode OFF: scrubbing enabled.")
+                ui.note("There is no raw mode any more: every message is scrubbed.")
                 continue
             if command == "/clear":
                 messages.clear()
@@ -212,20 +221,23 @@ async def _repl(
                     ui.note(f"{provider.name} signs in with an API key, there's nothing to log in to.")
                 continue
 
-            # Scrub personal data (unless raw mode). Runs in a thread so the
-            # spinner keeps moving if the names model is still loading.
-            if ui.raw_mode:
-                scrubbed = raw
-            else:
+            # Every message is scrubbed, and nothing is sent if that fails. Runs in
+            # a thread so the spinner keeps moving if the names model is still loading.
+            try:
                 if engine.ner_status == "loading":
                     async with ui.thinking("Loading the names model…"):
-                        scrubbed = await asyncio.to_thread(engine.scrub, raw)
+                        scrubbed = await asyncio.to_thread(engine.scrub_for_sending, raw)
                 else:
-                    scrubbed = await asyncio.to_thread(engine.scrub, raw)
-                if scrubbed != raw:
-                    known = session_map.get_map()
-                    tokens = list(dict.fromkeys(t for t in _TOKEN.findall(scrubbed) if t in known))
-                    ui.protected_line(tokens)
+                    scrubbed = await asyncio.to_thread(engine.scrub_for_sending, raw)
+            except NotProtected as e:
+                ui.error(f"Message NOT sent, {e}.")
+                ui.note('To set up name detection: pip install "baldanders[ner]", then baldanders download.')
+                pending = raw
+                continue
+            if scrubbed != raw:
+                known = session_map.get_map()
+                tokens = list(dict.fromkeys(t for t in _TOKEN.findall(scrubbed) if t in known))
+                ui.protected_line(tokens)
 
             if verbose:
                 ui.sent(scrubbed)
@@ -303,7 +315,7 @@ def main(ctx: click.Context, provider: str, model: str | None, api_key: str | No
         sys.exit(1)
 
     create_default_config()
-    config = load_config()
+    config = _load_config()
     save = config.save_sessions and not no_save
     # Only touch the keychain when sessions are actually saved or resumed.
     if save or resume:
@@ -387,7 +399,7 @@ def scrub(text: str | None, show_map: bool, as_json: bool) -> None:
     if text is None:
         text = sys.stdin.read()
     session_map = SessionMap()
-    engine = _build_engine(session_map, load_config())
+    engine = _build_engine(session_map, _load_config())
     if as_json:
         spans = engine.detect(text)
         click.echo(json.dumps(

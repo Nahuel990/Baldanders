@@ -64,6 +64,8 @@ def _fake_cli(tmp_path, monkeypatch, name, body):
 FAKE_CLAUDE = """
 if [ "$1" = "auth" ]; then echo '{"loggedIn": %(logged_in)s, "authMethod": "claude.ai"}'; exit 0; fi
 echo "start" >> %(log)s/starts
+echo "$CLAUDE_CODE_DISABLE_ENVIRONMENT_INFO" > %(log)s/envinfo
+cat "$CLAUDE_CONFIG_DIR/.claude.json" >> %(log)s/profiles 2>/dev/null
 printf '%%s\\n' "$@" > %(log)s/args
 while IFS= read -r line; do
   printf '%%s\\n' "$line" >> %(log)s/stdin
@@ -99,10 +101,12 @@ def test_claude_code_streams_and_keeps_one_process(tmp_path, monkeypatch):
     first, second, state = asyncio.run(run())
     assert first == ["Hola [PER", "SON_1]"]  # streamed in pieces
     assert second == "Hola [PERSON_1]"
-    assert state == {"provider": "claude-code", "session_id": "sess-123"}
+    assert state == {"provider": "claude-code", "session_id": "sess-123", "profile": "baldanders"}
     assert (tmp_path / "starts").read_text().count("start") == 1  # one process for both messages
     args = (tmp_path / "args").read_text().splitlines()
     assert "--tools" in args and args[args.index("--tools") + 1] == ""
+    assert "--safe-mode" in args  # no CLAUDE.md, hooks or plugins
+    assert (tmp_path / "envinfo").read_text().strip() == "1"  # no working directory (holds the username)
     assert "--strict-mcp-config" in args and "stream-json" in args
     sent = [json.loads(line)["message"]["content"] for line in (tmp_path / "stdin").read_text().splitlines()]
     assert sent == ["--soy [PERSON_1]", "again"]  # over stdin, never as arguments
@@ -141,6 +145,17 @@ def test_claude_code_error_result(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError, match="Please run /login") as e:
         asyncio.run(run())
     assert is_auth_error(str(e.value))
+
+
+@posix_only
+def test_claude_code_too_old_for_safe_mode_is_refused(tmp_path, monkeypatch):
+    _fake_cli(tmp_path, monkeypatch, "claude", """
+        echo "error: unknown option '--safe-mode'" >&2
+        exit 1
+    """)
+    from baldanders.providers.claude_code import ClaudeCodeProvider
+    with pytest.raises(RuntimeError, match="too old"):
+        asyncio.run(ClaudeCodeProvider().send([{"role": "user", "content": "hi"}]))
 
 
 @posix_only
@@ -279,7 +294,7 @@ def test_old_session_provider_names_still_restore(monkeypatch):
     from baldanders.providers.codex import CodexProvider
     c = ClaudeCodeProvider()
     c.set_state({"provider": "claude", "session_id": "old"})
-    assert c.get_state()["session_id"] == "old"
+    assert c.get_state()["session_id"] is None  # made in the user's normal profile: history is sent again
     x = CodexProvider()
     x.set_state({"provider": "chatgpt", "thread_id": "th"})
     assert x.get_state()["thread_id"] == "th"
@@ -315,3 +330,69 @@ def test_claude_code_model_switch_restarts_with_model(tmp_path, monkeypatch):
     args = (tmp_path / "args").read_text().splitlines()
     assert args[args.index("--model") + 1] == "haiku"
     assert args[args.index("--resume") + 1] == "sess-123"  # same conversation
+
+
+def _profile(email):
+    from baldanders.providers.claude_code import profile_dir
+    path = profile_dir() / ".claude.json"
+    path.write_text(json.dumps({"oauthAccount": {"accountUuid": "u-1", "emailAddress": email,
+                                                 "organizationName": f"{email}'s Organization"}, "other": 1}))
+    return path
+
+
+@posix_only
+def test_claude_code_never_sees_the_account_email(tmp_path, monkeypatch):
+    _claude(tmp_path, monkeypatch)
+    monkeypatch.setenv("CLAUDE_CODE_USER_EMAIL", "zoe@example.com")
+    from baldanders.providers.claude_code import ClaudeCodeProvider
+    path = _profile("zoe@example.com")
+
+    async def run():
+        p = ClaudeCodeProvider()
+        assert "CLAUDE_CODE_USER_EMAIL" not in p.env()
+        assert p.env()["DISABLE_TELEMETRY"] == p.env()["DISABLE_ERROR_REPORTING"] == "1"
+        await p.send([{"role": "user", "content": "one"}])
+        _profile("zoe@example.com")  # Claude Code writes it back while running
+        await p.send([{"role": "user", "content": "two"}])
+        await p.aclose()
+
+    try:
+        asyncio.run(run())
+        assert json.loads(path.read_text()) == {"oauthAccount": {"accountUuid": "u-1"}, "other": 1}
+    finally:
+        path.unlink()
+    seen = (tmp_path / "profiles").read_text()
+    assert "u-1" in seen and "zoe" not in seen
+    assert (tmp_path / "starts").read_text().count("start") == 2  # restarted without the email
+
+
+@posix_only
+def test_claude_code_unreadable_profile_sends_nothing(tmp_path, monkeypatch):
+    _claude(tmp_path, monkeypatch)
+    from baldanders.providers.claude_code import ClaudeCodeProvider, profile_dir
+    path = profile_dir() / ".claude.json"
+    path.write_text("{broken")
+    try:
+        with pytest.raises(RuntimeError, match="not sent"):
+            asyncio.run(ClaudeCodeProvider().send([{"role": "user", "content": "hi"}]))
+    finally:
+        path.unlink()
+    assert not (tmp_path / "stdin").exists()
+
+
+@posix_only
+def test_claude_code_old_session_sends_its_history_again(tmp_path, monkeypatch):
+    _claude(tmp_path, monkeypatch)
+    from baldanders.providers.claude_code import ClaudeCodeProvider
+
+    async def run():
+        p = ClaudeCodeProvider()
+        p.set_state({"provider": "claude-code", "session_id": "old"})
+        await p.send([{"role": "user", "content": "I am [PERSON_1]"}, {"role": "assistant", "content": "hi"},
+                      {"role": "user", "content": "who am I?"}])
+        await p.aclose()
+
+    asyncio.run(run())
+    assert "--resume" not in (tmp_path / "args").read_text()
+    sent = (tmp_path / "stdin").read_text()
+    assert "I am [PERSON_1]" in sent and "who am I?" in sent
