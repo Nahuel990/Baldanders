@@ -38,7 +38,9 @@ Detection runs locally, in three layers:
 
 1. **Your rules.** Terms and patterns from your config that must always be hidden.
 2. **Deterministic detectors.** Emails, phones from any country, cards, IBANs, 55+ national ID formats and secrets, each checksum-validated where the format has a checksum.
-3. **A multilingual AI model** (optional) for names and street addresses in 20+ languages.
+3. **A multilingual AI model** for names and street addresses in 20+ languages.
+
+Scrubbing can't be switched off. If the model isn't installed, fails to load or fails on a message, or your config can't be read, the message isn't sent.
 
 Each match becomes a token. Only the cleaned text is sent, plus a short instruction asking the AI to keep the tokens intact. Tokens in the reply are replaced with the real values on your side.
 
@@ -73,7 +75,6 @@ Inside the chat, type `/` for the command menu:
 | Command | What it does |
 |---------|-------------|
 | `/map` | Show which token stands for which real value |
-| `/raw` | Toggle scrubbing off/on for messages with nothing sensitive |
 | `/clear` | Start a fresh conversation (keeps the token map) |
 | `/model` | Show or switch the model mid-chat, e.g. `/model sonnet` (faster) or `/model haiku` (fastest) |
 | `/login` | Sign in to the current tool again |
@@ -145,18 +146,18 @@ Set `BALDANDERS_HOME` to keep config, sessions and the model somewhere other tha
 
 ## Privacy notes
 
-- **What is sent:** only the scrubbed text, plus a short instruction telling the AI to keep the tokens intact. Run with `-v` to see every byte.
+- **What is sent:** only the scrubbed text, plus a short instruction telling the AI to keep the tokens intact. Run with `-v` to see it. The command-line tools add some context of their own, described below.
 - **What stays local:** the token map, the model, and your config.
 - **Nothing readable on disk:** saved sessions (`~/.baldanders/sessions/`) hold the real values so `--resume` works, so they are **encrypted**. The key lives in your system keychain (macOS Keychain, Windows Credential Manager, Linux Secret Service), never in a file or an environment variable. An AI agent that can read your files, including Codex or another coding assistant, only finds scrambled data. Without a secure keychain, sessions are simply not saved. Sessions from older versions are encrypted and wiped automatically. Turn saving off entirely with `--no-save` or `save_sessions: false`.
-- **Subscription CLIs:** Baldanders runs `claude` and `codex` in an empty private directory. For Claude Code, all tools and MCP servers are disabled, so the AI can't read your files. Codex has no switch to turn file reading off: its read-only sandbox can still read files elsewhere on your computer, and Baldanders warns about this when you start it. Prefer `-p claude-code` or an API provider for sensitive work. These CLIs add their own context to each request (OS, working directory path, and for Claude Code your personal `~/.claude/CLAUDE.md` if you have one). Baldanders doesn't control that context.
+- **Subscription CLIs:** Baldanders runs `claude` and `codex` in an empty private directory. For Claude Code, all tools and MCP servers are disabled, so the AI can't read your files. Codex has no switch to turn file reading off: its read-only sandbox can still read files elsewhere on your computer, and Baldanders warns about this when you start it. Prefer `-p claude-code` or an API provider for sensitive work. Claude Code runs in safe mode, without your `CLAUDE.md`, hooks or plugins, and without its working directory in the request. Claude Code would also add your account email to each request, so Baldanders keeps a separate Claude Code profile in `~/.baldanders/claude` (you sign in once more, the first time) and removes your email from it before every start. Your normal profile isn't touched. Anthropic still knows which account is used, because you're signed in to it. Codex adds its own context (such as the OS and working directory path), which Baldanders doesn't control.
 - **Your config is plain text.** `denylist` entries (client names, project code names) are readable by anything that can read your files. Keep truly secret terms out of it.
 - **No detector is perfect.** Unusual names, free-form addresses, or IDs written in unexpected ways can slip through. Check `-v` output when it matters, and add anything specific to your work to the `denylist`.
 
 ## Install options
 
 ```bash
-pip install baldanders                 # core: regex/checksum detectors, all providers except the API ones
-pip install "baldanders[ner]"          # + name & address model (pulls in PyTorch, ~1 GB)
+pip install baldanders                 # core: enough for `baldanders scrub`, not for chatting
+pip install "baldanders[ner]"          # + name & address model, needed to chat (pulls in PyTorch, ~1 GB)
 pip install "baldanders[anthropic]"    # + direct Claude API provider
 pip install "baldanders[all]"          # everything
 ```
@@ -164,7 +165,7 @@ pip install "baldanders[all]"          # everything
 [pipx](https://pipx.pypa.io) keeps it isolated: `pipx install "baldanders[all]"`.
 
 **Requirements:** Python 3.10+, plus the CLI for the provider you use:
-- `-p claude-code`: [Claude Code](https://docs.anthropic.com/en/docs/claude-code), logged in
+- `-p claude-code`: an up-to-date [Claude Code](https://docs.anthropic.com/en/docs/claude-code); Baldanders asks you to sign in the first time
 - `-p codex`: [Codex CLI](https://github.com/openai/codex) (`npm install -g @openai/codex`, then `codex login`)
 - `-p grok`: [grok-cli](https://github.com/Moore-developers/grok-cli) (`grok-cli login`)
 

@@ -29,6 +29,10 @@ def _term_pattern(term: str) -> re.Pattern[str]:
     return re.compile(escaped, re.IGNORECASE)
 
 
+class NotProtected(RuntimeError):
+    """The text could not be fully checked, so it must not be sent."""
+
+
 class ScrubEngine:
     """Layered personal-data detection.
 
@@ -112,6 +116,18 @@ class ScrubEngine:
         if not spans:
             return text
         return self.session_map.scrub(text, spans)
+
+    def scrub_for_sending(self, text: str) -> str:
+        """Scrub text that is about to leave the machine, or raise NotProtected.
+
+        Without the names model, people's names would go out as typed.
+        """
+        if not self.ner_available:
+            raise NotProtected(f"names can't be detected: {self.ner_status}")
+        try:
+            return self.scrub(text)
+        except Exception as e:
+            raise NotProtected(str(e)) from e
 
 
 def _merge_layers(text: str, layers: list[tuple[int, list[Span]]]) -> list[Span]:

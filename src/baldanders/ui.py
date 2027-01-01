@@ -31,7 +31,6 @@ RESULT = "⎿"
 
 COMMANDS: dict[str, str] = {
     "/map": "Show which token stands for which real value",
-    "/raw": "Toggle scrubbing off/on (only for messages with nothing sensitive)",
     "/clear": "Start a fresh conversation (keeps the token map)",
     "/login": "Sign in to the current tool again",
     "/model": "Show or switch the model, e.g. /model sonnet",
@@ -66,7 +65,6 @@ class TerminalUI:
         self._ner_status = ner_status if callable(ner_status) else (lambda: ner_status)
         self.version = version
         self.protected = 0
-        self.raw_mode = False
         self.model: str | None = None
         self._last_interrupt = 0.0
         self.interactive = (
@@ -82,7 +80,7 @@ class TerminalUI:
 
     def header(self) -> None:
         status = self.ner_status
-        model = {"loaded": "loaded", "loading": "loading in the background"}.get(status, f"regex only ({status})")
+        model = {"loaded": "loaded", "loading": "loading in the background"}.get(status, f"not ready, messages are blocked ({status})")
         body = Text()
         body.append("◆ ", style=f"bold {ACCENT}")
         body.append("Baldanders", style="bold")
@@ -157,7 +155,6 @@ class TerminalUI:
 
         style = Style.from_dict({
             "prompt": f"bold {ACCENT}",
-            "raw": f"bold {ORANGE}",
             "rule": "#3f3f46",
             "toolbar": "noreverse #a1a1aa",
             "bottom-toolbar": "noreverse bg:default #71717a",
@@ -171,8 +168,7 @@ class TerminalUI:
         def message():
             width = self.console.width
             rule = "─" * max(10, width)
-            mark = ("raw", "! ") if self.raw_mode else ("prompt", "> ")
-            return [("class:rule", rule + "\n"), (f"class:{mark[0]}", mark[1])]
+            return [("class:rule", rule + "\n"), ("class:prompt", "> ")]
 
         def toolbar():
             if time.monotonic() - self._last_interrupt < 2:
@@ -180,8 +176,6 @@ class TerminalUI:
             parts = [self.provider + (f" ({self.model})" if self.model else "")]
             if self.ner_status == "loading":
                 parts.append("loading names model…")
-            if self.raw_mode:
-                parts.append("<b><style fg='%s'>RAW: scrubbing off</style></b>" % ORANGE)
             parts.append(f"{self.protected} item{'s' if self.protected != 1 else ''} protected")
             parts.append("/ for commands · \\⏎ for newline")
             return HTML("<toolbar>  " + " · ".join(parts) + "</toolbar>")
@@ -219,9 +213,8 @@ class TerminalUI:
 
     def _read_plain(self) -> str | None:
         """Line input for pipes and dumb terminals."""
-        prompt = "! " if self.raw_mode else "> "
         try:
-            first_line = self.console.input(prompt)
+            first_line = self.console.input("> ")
         except (EOFError, KeyboardInterrupt):
             return None
         if first_line.strip().lower() == "/paste":

@@ -53,6 +53,10 @@ class BaseProvider(ABC):
     tool: str = ""                  # human name of the CLI, e.g. "Claude Code"
     login_command: list[str] = []   # how to sign in, for CLI providers
 
+    def env(self) -> dict[str, str] | None:
+        """Environment for the CLI. None: the same as ours."""
+        return None
+
     @abstractmethod
     async def send(self, messages: list[dict[str, str]], model: str | None = None) -> str:
         """Send the conversation and return the assistant's response text.
@@ -100,6 +104,18 @@ def last_user_message(messages: list[dict[str, str]]) -> str:
     return ""
 
 
+def transcript(messages: list[dict[str, str]]) -> str:
+    """The whole conversation as one prompt, for tools that don't remember it."""
+    if len(messages) == 1:
+        return messages[0]["content"]
+    lines = ["Conversation so far:"]
+    for m in messages[:-1]:
+        speaker = "User" if m["role"] == "user" else "Assistant"
+        lines.append(f"\n{speaker}: {m['content']}")
+    lines.append(f"\n\nReply to the user's latest message:\n{messages[-1]['content']}")
+    return "\n".join(lines)
+
+
 def workdir() -> Path:
     """Empty private directory the CLI agents run in, so they see no local files."""
     d = BASE_DIR / "workdir"
@@ -116,6 +132,7 @@ async def run_cli(
     stdin: str | None = None,
     timeout: float = 600,
     cwd: Path | None = None,
+    env: dict[str, str] | None = None,
 ) -> tuple[int, str, str]:
     """Run a CLI without blocking the event loop. Returns (returncode, stdout, stderr)."""
     proc = await asyncio.create_subprocess_exec(
@@ -124,6 +141,7 @@ async def run_cli(
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
         cwd=str(cwd or workdir()),
+        env=env,
     )
     try:
         out, err = await asyncio.wait_for(

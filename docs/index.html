@@ -249,7 +249,7 @@
         <p class="lead">Personal data is found and replaced, locally.</p>
         <p class="sub">Three layers: your own denylist, deterministic rules (emails, phone numbers, cards, IBANs, 55+ national ID formats and secrets, checksum-validated where the format allows), and an optional offline model for names and addresses. Each match becomes a token like <code>[PERSON_1]</code>.</p>
       </li>
-      <li><p class="lead">Only the scrubbed text is sent. Run with <code>-v</code> to see every byte that leaves.</p></li>
+      <li><p class="lead">Your message is sent only after scrubbing. Run with <code>-v</code> to see the scrubbed text.</p></li>
       <li><p class="lead">Tokens in the reply are turned back into the real values as it streams in. You read a normal response.</p></li>
       <li><p class="lead">Saved sessions are encrypted; the key lives in your OS keychain, never in a file.</p></li>
     </ol>
@@ -265,7 +265,7 @@
       <dt>Identity</dt>
       <dd>55+ national ID and tax formats such as SSN, CPF, DNI and Aadhaar, checksum-validated where the format has one.</dd>
       <dt>People, places</dt>
-      <dd>Names and street addresses in 20+ languages, via an optional offline model.</dd>
+      <dd>Names and street addresses in 20+ languages, via an offline model.</dd>
       <dt>Secrets</dt>
       <dd>AWS, GitHub and Stripe keys, JWTs, private keys, and passwords in config files or database URLs.</dd>
       <dt>Network</dt>
@@ -297,7 +297,7 @@
 
   <section id="privacy" class="priv">
     <h2>Privacy</h2>
-    <p><strong>What leaves your machine:</strong> only the scrubbed text, plus a short instruction asking the model to keep the tokens intact. <code>-v</code> shows every byte.</p>
+    <p><strong>What leaves your machine:</strong> the scrubbed text, plus a short instruction asking the model to keep the tokens intact (<code>-v</code> shows the text). Claude Code runs without your files, hooks, plugins, folder path or account email. Codex adds some context of its own.</p>
     <p><strong>What stays local:</strong> the token map, the detection model, your config, and your session history.</p>
     <p><strong>No network during detection.</strong> The model runs fully offline; <code>HF_HUB_OFFLINE</code> and <code>TRANSFORMERS_OFFLINE</code> are set so it cannot phone home.</p>
     <p><strong>Encrypted at rest.</strong> Saved sessions are encrypted with Fernet, the key held in your OS keychain (macOS Keychain, Windows Credential Manager, Linux Secret Service). With no secure keychain, nothing is written to disk.</p>

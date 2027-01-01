@@ -57,23 +57,27 @@ def system_regions() -> list[str]:
     return []
 
 
+class ConfigError(Exception):
+    """The config can't be read, so the user's always-hide rules are unknown."""
+
+
 def load_config(path: Path = DEFAULT_CONFIG_PATH) -> Config:
-    """Load config from YAML file. Returns defaults if file doesn't exist."""
+    """Load config from YAML file. Returns defaults if file doesn't exist.
+
+    Raises ConfigError for a broken file: ignoring it would drop the denylist.
+    """
     if not path.exists():
         return Config(regions=system_regions())
 
     try:
         import yaml
-    except ImportError:
-        log.warning("PyYAML not installed, ignoring config file. pip install pyyaml")
-        return Config(regions=system_regions())
 
-    try:
-        data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-    except Exception:
-        log.warning("Failed to parse config at %s", path, exc_info=True)
-        return Config(regions=system_regions())
+        return _parse(yaml.safe_load(path.read_text(encoding="utf-8")) or {})
+    except Exception as e:
+        raise ConfigError(f"Can't read {path}, so your rules can't be applied. Fix it and try again.\n{e}") from e
 
+
+def _parse(data: dict) -> Config:
     regions = [str(r).upper() for r in (data.get("regions") or [])] or system_regions()
     return Config(
         allowlist=[str(t) for t in (data.get("allowlist") or [])],
